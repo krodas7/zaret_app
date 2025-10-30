@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
@@ -38,6 +39,8 @@ fun HomeScreen(
     onNavigateToRequestsList: () -> Unit,
     onNavigateToWorkerDetail: (String) -> Unit,
     onSignOut: () -> Unit,
+    onNavigateToReports: () -> Unit,
+    onOpenDrawer: () -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val currentUser by viewModel.user.collectAsState()
@@ -57,6 +60,11 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Inicio") },
+                navigationIcon = {
+                    IconButton(onClick = onOpenDrawer) {
+                        Icon(Icons.Default.Menu, contentDescription = "Abrir menú")
+                    }
+                },
                 actions = {
                     if ((currentUser ?: user).role == UserRole.COORDINATOR) {
                         BadgedBox(
@@ -191,6 +199,21 @@ fun HomeScreen(
             
             item { Spacer(modifier = Modifier.height(8.dp)) }
             
+            // Botón de Reportes de Campo (Team Leader)
+            if (displayUser.role == UserRole.TEAM_LEADER) {
+                item {
+                    OutlinedButton(
+                        onClick = onNavigateToReports,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Info, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reportes de Campo")
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(8.dp)) }
+            }
+
             // Botón de Reportes Mensuales
             item {
                 OutlinedButton(

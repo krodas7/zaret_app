@@ -29,6 +29,22 @@ sealed class Screen(val route: String) {
     object RequestCreate : Screen("request_create")
     object RequestsList : Screen("requests_list")
     object RequestsHistory : Screen("requests_history")
+    object ReportsHome : Screen("reports_home")
+    object ReportsNokiaList : Screen("reports_nokia_list")
+    object ReportsNokiaForm : Screen("reports_nokia_form")
+    object ReportsNokiaFormWithId : Screen("reports_nokia_form/{documentId}") {
+        fun createRoute(documentId: String) = "reports_nokia_form/$documentId"
+    }
+    object ReportsEricssonList : Screen("reports_ericsson_list")
+    object ReportsEricssonForm : Screen("reports_ericsson_form")
+    object ReportsEricssonFormWithId : Screen("reports_ericsson_form/{documentId}") {
+        fun createRoute(documentId: String) = "reports_ericsson_form/$documentId"
+    }
+    object ReportsRanList : Screen("reports_ran_list")
+    object ReportsRanForm : Screen("reports_ran_form")
+    object ReportsRanFormWithId : Screen("reports_ran_form/{documentId}") {
+        fun createRoute(documentId: String) = "reports_ran_form/$documentId"
+    }
     object WorkerDetail : Screen("worker_detail/{workerId}") {
         fun createRoute(workerId: String) = "worker_detail/$workerId"
     }
@@ -49,7 +65,8 @@ sealed class Screen(val route: String) {
 @Composable
 fun NavGraph(
     navController: NavHostController,
-    authViewModel: AuthViewModel = viewModel()
+    authViewModel: AuthViewModel = viewModel(),
+    onOpenDrawer: () -> Unit = {}
 ) {
     val authState by authViewModel.authState.collectAsState()
     val currentUser by authViewModel.currentUser.collectAsState()
@@ -107,7 +124,10 @@ fun NavGraph(
                         navController.navigate(Screen.Login.route) {
                             popUpTo(0) { inclusive = true }
                         }
-                    }
+                    },
+                    onNavigateToReports = { navController.navigate(Screen.ReportsHome.route) }
+                    ,
+                    onOpenDrawer = onOpenDrawer
                 )
             }
         }
@@ -133,6 +153,52 @@ fun NavGraph(
                     prefillDescription = prefillDescription
                 )
             }
+        }
+
+        // Reports navigation
+        composable(Screen.ReportsHome.route) {
+            com.example.telecomtechnologies.reports.ReportsHomeScreen(navController, onOpenDrawer)
+        }
+        composable(Screen.ReportsNokiaList.route) {
+            com.example.telecomtechnologies.reports.RoutersNokiaListScreen(navController)
+        }
+        composable(Screen.ReportsNokiaForm.route) {
+            com.example.telecomtechnologies.reports.ReportesRouterNokiaTigoScreen(navController, null)
+        }
+        composable(
+            route = Screen.ReportsNokiaFormWithId.route,
+            arguments = listOf(navArgument("documentId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val documentId = backStackEntry.arguments?.getString("documentId")
+            com.example.telecomtechnologies.reports.ReportesRouterNokiaTigoScreen(navController, documentId)
+        }
+
+        composable(Screen.ReportsEricssonList.route) {
+            com.example.telecomtechnologies.reports.EricssonListScreen(navController)
+        }
+        composable(Screen.ReportsEricssonForm.route) {
+            com.example.telecomtechnologies.reports.ReporteEnlaceEricssonTigo(navController, null)
+        }
+        composable(
+            route = Screen.ReportsEricssonFormWithId.route,
+            arguments = listOf(navArgument("documentId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val documentId = backStackEntry.arguments?.getString("documentId")
+            com.example.telecomtechnologies.reports.ReporteEnlaceEricssonTigo(navController, documentId)
+        }
+
+        composable(Screen.ReportsRanList.route) {
+            com.example.telecomtechnologies.reports.RanListScreen(navController)
+        }
+        composable(Screen.ReportsRanForm.route) {
+            com.example.telecomtechnologies.reports.InstalacionNokiaRanScreen(navController, null)
+        }
+        composable(
+            route = Screen.ReportsRanFormWithId.route,
+            arguments = listOf(navArgument("documentId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val documentId = backStackEntry.arguments?.getString("documentId")
+            com.example.telecomtechnologies.reports.InstalacionNokiaRanScreen(navController, documentId)
         }
 
         composable(Screen.Expense.route) {

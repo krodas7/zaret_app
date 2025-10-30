@@ -1,0 +1,234 @@
+package com.example.telecomtechnologies.reports
+
+import android.net.Uri
+import android.util.Log
+import androidx.activity.compose.ManagedActivityResultLauncher
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import coil.compose.rememberAsyncImagePainter
+import com.google.android.gms.tasks.Task
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.firestore.ktx.firestore
+import com.google.firebase.ktx.Firebase
+import com.google.firebase.storage.ktx.storage
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun InstalacionNokiaRanScreen(navController: NavController, documentId: String? = null) {
+    val storage = Firebase.storage
+    val firestore = Firebase.firestore
+
+    var nombre by remember { mutableStateOf("") }
+    var region by remember { mutableStateOf("") }
+    var latitud by remember { mutableStateOf("") }
+    var longitud by remember { mutableStateOf("") }
+    var tipoSitio by remember { mutableStateOf("") }
+    var tipoTorre by remember { mutableStateOf("") }
+    var equipmentType by remember { mutableStateOf("") }
+    var siteModel by remember { mutableStateOf("") }
+    var vendor by remember { mutableStateOf("") }
+    var fecha by remember { mutableStateOf("") }
+    var alturaAntenas by remember { mutableStateOf("") }
+    var azimuthS1 by remember { mutableStateOf("") }
+    var azimuthS2 by remember { mutableStateOf("") }
+    var azimuthS3 by remember { mutableStateOf("") }
+    var comentarioEnergia by remember { mutableStateOf("") }
+
+    var isLoading by remember { mutableStateOf(false) }
+
+    val camposTecnicos = remember {
+        mutableStateMapOf(
+            "sector1" to Triple("", "", ""),
+            "sector2" to Triple("", "", ""),
+            "sector3" to Triple("", "", ""),
+            "sfpS11" to Triple("", "", ""),
+            "sfpS12" to Triple("", "", ""),
+            "sfpS21" to Triple("", "", ""),
+            "sfpS22" to Triple("", "", ""),
+            "sfpS31" to Triple("", "", ""),
+            "sfpS32" to Triple("", "", ""),
+            "FPFH" to Triple("", "", "")
+        )
+    }
+
+    val imageUris = remember { mutableStateMapOf<String, Uri?>() }
+    val imageUrls = remember { mutableStateMapOf<String, String>() }
+    val imageLaunchers = remember { mutableStateMapOf<String, ManagedActivityResultLauncher<String, Uri?>>() }
+
+    val fotoKeys = listOf(
+        "TorreCompleta", "Mapa", "Gabinete", "FijacionGabinete", "Tarjeta", "Reservas", "RecorridoCables",
+        "TierraOvp", "Ovp", "EtiquetaEnergia1", "EtiquetaEnergia2", "Braker", "EtiquetaBreaker",
+        "EtiquetaFOODF", "EtiquetaFOSFD10", "ClampsVertical", "ClampsHorizontal", "EscalerillaClamps",
+        "ColoresTierra", "ColresFPFH", "ColoresFibras", "FijacionS1", "Fijacion2S1", "FijacionFPFH",
+        "BrujulaS1", "TierraFPFH", "ConexionesFPFH", "ConexionesAntenaS1", "InclinometroS1", "Distanciometro",
+        "FijacionS2", "Fijacion2S2", "BrujulaS2", "TierraS2", "ConexionesAntenaS2", "InclinometroS2",
+        "FijacionS3", "Fijacion2S3", "BrujulaS3", "TierraS3", "ConexionesAntenaS3", "InclinometroS3", "SitioLimpio"
+    )
+
+    fotoKeys.forEach { key ->
+        imageLaunchers[key] = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) imageUris[key] = it }
+    }
+
+    LaunchedEffect(documentId) {
+        if (documentId != null) {
+            isLoading = true
+            val docRef = firestore.collection("InstalacionesRanSetar").document(documentId)
+            docRef.get().addOnSuccessListener { document ->
+                if (document != null && document.exists()) {
+                    nombre = document.getString("nombre") ?: ""
+                    region = document.getString("region") ?: ""
+                    latitud = document.getString("latitud") ?: ""
+                    longitud = document.getString("longitud") ?: ""
+                    tipoSitio = document.getString("tipoSitio") ?: ""
+                    tipoTorre = document.getString("tipoTorre") ?: ""
+                    equipmentType = document.getString("equipmentType") ?: ""
+                    siteModel = document.getString("siteModel") ?: ""
+                    vendor = document.getString("vendor") ?: ""
+                    fecha = document.getString("fecha") ?: ""
+                    alturaAntenas = document.getString("alturaAntenas") ?: ""
+                    azimuthS1 = document.getString("azimuthS1") ?: ""
+                    azimuthS2 = document.getString("azimuthS2") ?: ""
+                    azimuthS3 = document.getString("azimuthS3") ?: ""
+                    comentarioEnergia = document.getString("comentarioEnergia") ?: ""
+
+                    camposTecnicos.forEach { (key, _) ->
+                        val campoMap = document.get(key)
+                        if (campoMap is Map<*, *>) {
+                            camposTecnicos[key] = Triple(
+                                campoMap["descripcion"] as? String ?: "",
+                                campoMap["modelo"] as? String ?: "",
+                                campoMap["serial"] as? String ?: ""
+                            )
+                        }
+                    }
+
+                    val fotosMap = document.get("fotos")
+                    if (fotosMap is Map<*, *>) {
+                        fotosMap.forEach { (key, value) ->
+                            if (key is String && value is String) imageUrls[key] = value
+                        }
+                    }
+                }
+                isLoading = false
+            }
+        }
+    }
+
+    if (isLoading) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    } else {
+        Scaffold(topBar = { TopAppBar(title = { Text("Instalación Nokia RAN") }) }) { padding ->
+            LazyColumn(
+                modifier = Modifier.padding(padding).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    OutlinedTextField(nombre, { nombre = it }, label = { Text("Nombre") })
+                    OutlinedTextField(region, { region = it }, label = { Text("Región") })
+                    OutlinedTextField(latitud, { latitud = it }, label = { Text("Latitud") })
+                    OutlinedTextField(longitud, { longitud = it }, label = { Text("Longitud") })
+                    OutlinedTextField(tipoSitio, { tipoSitio = it }, label = { Text("Tipo de Sitio") })
+                    OutlinedTextField(tipoTorre, { tipoTorre = it }, label = { Text("Tipo de Torre") })
+                    OutlinedTextField(equipmentType, { equipmentType = it }, label = { Text("Tipo de Equipo") })
+                    OutlinedTextField(siteModel, { siteModel = it }, label = { Text("Modelo Sitio") })
+                    OutlinedTextField(vendor, { vendor = it }, label = { Text("Vendor") })
+                    OutlinedTextField(fecha, { fecha = it }, label = { Text("Fecha") })
+                    OutlinedTextField(alturaAntenas, { alturaAntenas = it }, label = { Text("Altura Antenas") })
+                    OutlinedTextField(azimuthS1, { azimuthS1 = it }, label = { Text("Azimuth S1") })
+                    OutlinedTextField(azimuthS2, { azimuthS2 = it }, label = { Text("Azimuth S2") })
+                    OutlinedTextField(azimuthS3, { azimuthS3 = it }, label = { Text("Azimuth S3") })
+                    OutlinedTextField(comentarioEnergia, { comentarioEnergia = it }, label = { Text("Comentario Energía") })
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Equipos Técnicos", fontWeight = FontWeight.Bold)
+
+                    camposTecnicos.forEach { (key, value) ->
+                        Text(key.replaceFirstChar { it.uppercaseChar() })
+                        OutlinedTextField(value.first, { camposTecnicos[key] = Triple(it, value.second, value.third) }, label = { Text("Descripción") })
+                        OutlinedTextField(value.second, { camposTecnicos[key] = Triple(value.first, it, value.third) }, label = { Text("Modelo") })
+                        OutlinedTextField(value.third, { camposTecnicos[key] = Triple(value.first, value.second, it) }, label = { Text("Serial") })
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Fotos", fontWeight = FontWeight.Bold)
+                    fotoKeys.forEach { key ->
+                        Button(onClick = { imageLaunchers[key]?.launch("image/*") }) { Text("Seleccionar Foto: $key") }
+                        imageUris[key]?.let { Image(painter = rememberAsyncImagePainter(it), contentDescription = key, modifier = Modifier.size(100.dp)) }
+                            ?: imageUrls[key]?.let { url -> Image(painter = rememberAsyncImagePainter(url), contentDescription = key, modifier = Modifier.size(100.dp)) }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            isLoading = true
+                            val ref = if (documentId != null) firestore.collection("InstalacionesRanSetar").document(documentId) else firestore.collection("InstalacionesRanSetar").document()
+                            val storageRef = storage.reference
+
+                            fun uploadImage(path: String, uri: Uri?): Task<String> {
+                                return if (uri != null) {
+                                    val imgRef = storageRef.child(path)
+                                    imgRef.putFile(uri).continueWithTask {
+                                        if (!it.isSuccessful) throw it.exception ?: Exception("Error al subir imagen")
+                                        imgRef.downloadUrl
+                                    }.continueWith { it.result.toString() }
+                                } else Tasks.forResult(imageUrls[path.substringAfterLast("_").substringBefore(".")])
+                            }
+
+                            val uploadTasks = mutableListOf<Task<String>>()
+                            val imageKeys = mutableListOf<String>()
+                            imageUris.forEach { (key, uri) ->
+                                if (uri != null) {
+                                    uploadTasks.add(uploadImage("instalacionesRan/${UUID.randomUUID()}_$key.jpg", uri))
+                                    imageKeys.add(key)
+                                }
+                            }
+
+                            Tasks.whenAllSuccess<String>(uploadTasks).addOnSuccessListener { urls ->
+                                val nuevasFotos = imageKeys.zip(urls).toMap()
+                                val fotosCompletas = imageUrls.toMutableMap().apply { putAll(nuevasFotos) }
+                                val data = hashMapOf(
+                                    "nombre" to nombre,
+                                    "region" to region,
+                                    "latitud" to latitud,
+                                    "longitud" to longitud,
+                                    "tipoSitio" to tipoSitio,
+                                    "tipoTorre" to tipoTorre,
+                                    "equipmentType" to equipmentType,
+                                    "siteModel" to siteModel,
+                                    "vendor" to vendor,
+                                    "fecha" to fecha,
+                                    "alturaAntenas" to alturaAntenas,
+                                    "azimuthS1" to azimuthS1,
+                                    "azimuthS2" to azimuthS2,
+                                    "azimuthS3" to azimuthS3,
+                                    "comentarioEnergia" to comentarioEnergia,
+                                    "fotos" to fotosCompletas,
+                                )
+                                camposTecnicos.forEach { (k, v) -> data[k] = v.toMap() }
+                                ref.set(data)
+                                    .addOnSuccessListener { isLoading = false; navController.popBackStack() }
+                                    .addOnFailureListener { isLoading = false; Log.e("Firestore", "Error al guardar: ${it.message}") }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Guardar") }
+                }
+            }
+        }
+    }
+}
+
+private fun Triple<String, String, String>.toMap(): Map<String, String> = mapOf("descripcion" to first, "modelo" to second, "serial" to third)
+
+

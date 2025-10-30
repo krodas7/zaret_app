@@ -1,0 +1,109 @@
+# Telecom Technologies - Expense Management App
+
+## Project Overview
+Aplicación Android para gestión de gastos de cuadrillas de trabajo. Permite a coordinadores transferir fondos y a team leaders registrar gastos con comprobantes fotográficos.
+
+## Tech Stack
+- **Language**: Kotlin
+- **UI Framework**: Jetpack Compose
+- **Navigation**: Navigation Component
+- **Backend**: Firebase (Firestore, Storage, Authentication, Cloud Messaging)
+- **Architecture**: MVVM with Repository pattern
+
+## Key Features
+
+### Roles
+1. **Coordinador/Jefe**: Transfiere dinero a trabajadores, recibe notificaciones de balance bajo
+2. **Team Leader/Trabajador**: Registra gastos con comprobantes, gestiona balance
+
+### Funcionalidades Coordinador
+- Depositar/transferir dinero a trabajadores
+- Especificar destinatario y monto
+- Subir comprobante de transferencia
+- Recibir notificación cuando balance del trabajador < $30
+
+### Funcionalidades Team Leader
+- Ver balance actual en tiempo real
+- Registrar gastos con:
+  - Tipo: combustible, hospedaje, alimentación, transporte, etc.
+  - Cantidad
+  - Fecha
+  - Número de factura
+  - Foto del comprobante/factura
+  - Foto de kilometraje (si es combustible)
+- Balance se actualiza automáticamente tras cada gasto
+
+## Data Models
+
+### User
+- id: String
+- name: String
+- email: String
+- role: String (coordinator/team_leader)
+- balance: Double
+- fcmToken: String (para notificaciones)
+
+### Transaction
+- id: String
+- type: String (deposit/expense)
+- userId: String
+- amount: Double
+- timestamp: Long
+- receiptUrl: String
+- invoiceNumber: String?
+- expenseType: String? (fuel, lodging, food, transport, etc.)
+- odometerUrl: String? (solo para combustible)
+- description: String?
+
+## Firebase Structure
+
+### Firestore Collections
+- `/users/{userId}` - Datos de usuarios
+- `/transactions/{transactionId}` - Todas las transacciones
+- `/deposits/{depositId}` - Depósitos del coordinador
+- `/expenses/{expenseId}` - Gastos de team leaders
+
+### Storage Structure
+- `/receipts/{userId}/{transactionId}/receipt.jpg` - Comprobantes
+- `/odometer/{userId}/{transactionId}/odometer.jpg` - Fotos de kilometraje
+
+## Firebase Configuration
+- Archivo `firebase-key.json` en la raíz del proyecto (NO subir a Git)
+- google-services.json en app/ (generado desde Firebase Console)
+
+## Code Style & Conventions
+- Use Kotlin coroutines for async operations
+- Follow Material Design 3 guidelines
+- Use ViewModel for business logic
+- Repository pattern for data access
+- Hilt for dependency injection (if needed)
+- Naming: camelCase for variables, PascalCase for classes
+
+## Important Notes
+- Always check Firebase version compatibility
+- Keep dependencies updated but test thoroughly
+- Handle offline scenarios gracefully
+- Validate all user inputs
+- Compress images before uploading to Storage
+- Implement proper error handling
+- Use Firebase Security Rules for data protection
+
+## Navigation Structure
+- LoginScreen
+- HomeScreen (diferente según rol)
+- DepositScreen (Coordinador)
+- ExpenseScreen (Team Leader)
+- TransactionHistoryScreen
+- ProfileScreen
+
+## Notifications
+- Firebase Cloud Messaging para notificar al coordinador cuando balance < $30
+- Background service para monitorear balances
+
+## Security
+- Firebase Authentication for user management
+- Firestore Security Rules to restrict access by role
+- Storage Rules to protect uploaded files
+- Never commit firebase-key.json or sensitive credentials
+
+

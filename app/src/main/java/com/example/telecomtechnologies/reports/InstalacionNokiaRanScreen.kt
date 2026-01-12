@@ -1,5 +1,8 @@
 package com.example.telecomtechnologies.reports
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.ManagedActivityResultLauncher
@@ -12,22 +15,35 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
 import com.google.firebase.storage.ktx.storage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InstalacionNokiaRanScreen(navController: NavController, documentId: String? = null) {
+    val context = LocalContext.current
     val storage = Firebase.storage
     val firestore = Firebase.firestore
+    
+    // Función local para redimensionar imágenes
+    fun resizeBitmap(bitmap: Bitmap, maxWidth: Int): Bitmap {
+        val aspectRatio: Float = bitmap.height.toFloat() / bitmap.width.toFloat()
+        val height = (maxWidth * aspectRatio).toInt()
+        return Bitmap.createScaledBitmap(bitmap, maxWidth, height, true)
+    }
 
     var nombre by remember { mutableStateOf("") }
     var region by remember { mutableStateOf("") }
@@ -175,50 +191,84 @@ fun InstalacionNokiaRanScreen(navController: NavController, documentId: String? 
                             val ref = if (documentId != null) firestore.collection("InstalacionesRanSetar").document(documentId) else firestore.collection("InstalacionesRanSetar").document()
                             val storageRef = storage.reference
 
-                            fun uploadImage(path: String, uri: Uri?): Task<String> {
-                                return if (uri != null) {
-                                    val imgRef = storageRef.child(path)
-                                    imgRef.putFile(uri).continueWithTask {
-                                        if (!it.isSuccessful) throw it.exception ?: Exception("Error al subir imagen")
-                                        imgRef.downloadUrl
-                                    }.continueWith { it.result.toString() }
-                                } else Tasks.forResult(imageUrls[path.substringAfterLast("_").substringBefore(".")])
-                            }
-
-                            val uploadTasks = mutableListOf<Task<String>>()
-                            val imageKeys = mutableListOf<String>()
-                            imageUris.forEach { (key, uri) ->
-                                if (uri != null) {
-                                    uploadTasks.add(uploadImage("instalacionesRan/${UUID.randomUUID()}_$key.jpg", uri))
-                                    imageKeys.add(key)
+                            CoroutineScope(Dispatchers.IO).launch {
+                                try {
+                                    val uploadedUrls = mutableMapOf<String, String>()
+                                    
+                                    // Subir imágenes nuevas con compresión
+                                    imageUris.forEach { (key, uri) ->
+                                        if (uri != null) {
+                                            try {
+                                                val inputStream = context.contentResolver.openInputStream(uri)
+                                                val originalBitmap = BitmapFactory.decodeStream(inputStream)
+                                                
+                                                // Redimensionar a máximo 1024px de ancho
+                                                val resizedBitmap = resizeBitmap(originalBitmap, 1024)
+                                                
+                                                // Comprimir a calidad 50%
+                                                val byteArrayOutputStream = ByteArrayOutputStream()
+                                                resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 50, byteArrayOutputStream)
+                                                val compressedBytes = byteArrayOutputStream.toByteArray()
+                                                
+                                                // Subir a Storage
+                                                val path = "instalacionesRan/${UUID.randomUUID()}_$key.jpg"
+                                                val imgRef = storageRef.child(path)
+                                                imgRef.putBytes(compressedBytes).await()
+                                                val url = imgRef.downloadUrl.await().toString()
+                                                uploadedUrls[key] = url
+                                                
+                                                Log.d("Firebase", "Imagen $key subida: ${compressedBytes.size / 1024} KB")
+                                            } catch (e: Exception) {
+                                                Log.e("Firebase", "Error al subir imagen $key: ${e.message}")
+                                            }
+                                        }
+                                    }
+                                    
+                                    // Mantener URLs existentes
+                                    imageUrls.forEach { (key, url) ->
+                                        if (!uploadedUrls.containsKey(key) && url.isNotEmpty()) {
+                                            uploadedUrls[key] = url
+                                        }
+                                    }
+                                    
+                                    withContext(Dispatchers.Main) {
+                                        val fotosCompletas = uploadedUrls
+                                        val data = hashMapOf(
+                                            "nombre" to nombre,
+                                            "region" to region,
+                                            "latitud" to latitud,
+                                            "longitud" to longitud,
+                                            "tipoSitio" to tipoSitio,
+                                            "tipoTorre" to tipoTorre,
+                                            "equipmentType" to equipmentType,
+                                            "siteModel" to siteModel,
+                                            "vendor" to vendor,
+                                            "fecha" to fecha,
+                                            "alturaAntenas" to alturaAntenas,
+                                            "azimuthS1" to azimuthS1,
+                                            "azimuthS2" to azimuthS2,
+                                            "azimuthS3" to azimuthS3,
+                                            "comentarioEnergia" to comentarioEnergia,
+                                            "fotos" to fotosCompletas,
+                                        )
+                                        camposTecnicos.forEach { (k, v) -> data[k] = v.toMap() }
+                                        
+                                        ref.set(data)
+                                            .addOnSuccessListener { 
+                                                isLoading = false
+                                                navController.popBackStack() 
+                                            }
+                                            .addOnFailureListener { 
+                                                isLoading = false
+                                                Log.e("Firestore", "Error al guardar: ${it.message}") 
+                                            }
+                                    }
+                                } catch (e: Exception) {
+                                    Log.e("Firebase", "Error al procesar imágenes: ${e.message}")
+                                    withContext(Dispatchers.Main) {
+                                        isLoading = false
+                                    }
                                 }
-                            }
-
-                            Tasks.whenAllSuccess<String>(uploadTasks).addOnSuccessListener { urls ->
-                                val nuevasFotos = imageKeys.zip(urls).toMap()
-                                val fotosCompletas = imageUrls.toMutableMap().apply { putAll(nuevasFotos) }
-                                val data = hashMapOf(
-                                    "nombre" to nombre,
-                                    "region" to region,
-                                    "latitud" to latitud,
-                                    "longitud" to longitud,
-                                    "tipoSitio" to tipoSitio,
-                                    "tipoTorre" to tipoTorre,
-                                    "equipmentType" to equipmentType,
-                                    "siteModel" to siteModel,
-                                    "vendor" to vendor,
-                                    "fecha" to fecha,
-                                    "alturaAntenas" to alturaAntenas,
-                                    "azimuthS1" to azimuthS1,
-                                    "azimuthS2" to azimuthS2,
-                                    "azimuthS3" to azimuthS3,
-                                    "comentarioEnergia" to comentarioEnergia,
-                                    "fotos" to fotosCompletas,
-                                )
-                                camposTecnicos.forEach { (k, v) -> data[k] = v.toMap() }
-                                ref.set(data)
-                                    .addOnSuccessListener { isLoading = false; navController.popBackStack() }
-                                    .addOnFailureListener { isLoading = false; Log.e("Firestore", "Error al guardar: ${it.message}") }
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -230,5 +280,6 @@ fun InstalacionNokiaRanScreen(navController: NavController, documentId: String? 
 }
 
 private fun Triple<String, String, String>.toMap(): Map<String, String> = mapOf("descripcion" to first, "modelo" to second, "serial" to third)
+
 
 

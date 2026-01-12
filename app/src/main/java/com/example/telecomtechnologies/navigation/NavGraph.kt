@@ -45,6 +45,11 @@ sealed class Screen(val route: String) {
     object ReportsRanFormWithId : Screen("reports_ran_form/{documentId}") {
         fun createRoute(documentId: String) = "reports_ran_form/$documentId"
     }
+    object ReportsMetroCeldasList : Screen("reports_metro_celdas_list")
+    object ReportsMetroCeldasForm : Screen("reports_metro_celdas_form")
+    object ReportsMetroCeldasFormWithId : Screen("reports_metro_celdas_form/{documentId}") {
+        fun createRoute(documentId: String) = "reports_metro_celdas_form/$documentId"
+    }
     object WorkerDetail : Screen("worker_detail/{workerId}") {
         fun createRoute(workerId: String) = "worker_detail/$workerId"
     }
@@ -199,6 +204,20 @@ fun NavGraph(
         ) { backStackEntry ->
             val documentId = backStackEntry.arguments?.getString("documentId")
             com.example.telecomtechnologies.reports.InstalacionNokiaRanScreen(navController, documentId)
+        }
+
+        composable(Screen.ReportsMetroCeldasList.route) {
+            com.example.telecomtechnologies.reports.MetroCeldasListScreen(navController)
+        }
+        composable(Screen.ReportsMetroCeldasForm.route) {
+            com.example.telecomtechnologies.reports.InstalacionNokiaMetroCeldasScreen(navController, null)
+        }
+        composable(
+            route = Screen.ReportsMetroCeldasFormWithId.route,
+            arguments = listOf(navArgument("documentId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val documentId = backStackEntry.arguments?.getString("documentId")
+            com.example.telecomtechnologies.reports.InstalacionNokiaMetroCeldasScreen(navController, documentId)
         }
 
         composable(Screen.Expense.route) {

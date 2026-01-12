@@ -88,6 +88,20 @@ fun ReportsHomeScreen(navController: NavController, onOpenDrawer: () -> Unit) {
                     )
                 }
             }
+            item {
+                ElevatedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                        .clickable { navController.navigate("reports_metro_celdas_list") }
+                ) {
+                    ListItem(
+                        leadingContent = { Icon(Icons.Default.Wifi, contentDescription = null) },
+                        headlineContent = { Text("Metro Celdas Nokia", fontWeight = FontWeight.Bold) },
+                        supportingContent = { Text("Instalaciones Metro Celdas y evidencias fotográficas") }
+                    )
+                }
+            }
         }
     }
 }

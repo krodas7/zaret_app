@@ -38,6 +38,7 @@ import androidx.core.app.ActivityCompat
 import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
 import com.google.android.gms.location.LocationServices
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.ktx.firestore
 import com.google.firebase.ktx.Firebase
 import com.google.firebase.storage.ktx.storage
@@ -103,6 +104,9 @@ fun ReportesRouterNokiaTigoScreen(
     var fuenteBIdentificacionRectificador by remember { mutableStateOf("") }
     var fuenteBCalibreCable by remember { mutableStateOf("") }
 
+    // ID del borrador (para guardado automático)
+    var draftId by remember { mutableStateOf<String?>(null) }
+
     val ubicacionOptions = listOf("Gabinete", "Rack", "Repisa", "Mesa")
 
     // Runtime permission for location
@@ -114,25 +118,41 @@ fun ReportesRouterNokiaTigoScreen(
         }
     }
 
-    // Ubicación automática solo para nuevos registros
-    LaunchedEffect(documentId) {
-        if (documentId.isNullOrEmpty()) {
-            try {
-                val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
-                if (ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-                    fusedLocationClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
-                        .addOnSuccessListener { location ->
-                            location?.let {
-                                latitud = it.latitude.toString()
-                                longitud = it.longitude.toString()
-                            }
+    // Función para obtener ubicación automáticamente
+    fun obtenerUbicacion() {
+        try {
+            val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
+            if (ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                fusedLocationClient.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
+                    .addOnSuccessListener { location ->
+                        location?.let {
+                            latitud = it.latitude.toString()
+                            longitud = it.longitude.toString()
+                            Toast.makeText(context, "Ubicación actualizada", Toast.LENGTH_SHORT).show()
+                        } ?: run {
+                            Toast.makeText(context, "No se pudo obtener la ubicación", Toast.LENGTH_SHORT).show()
                         }
-                } else {
-                    locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                }
-            } catch (e: Exception) {
-                Log.e("Location", "Error obteniendo ubicación", e)
+                    }
+                    .addOnFailureListener {
+                        Toast.makeText(context, "Error al obtener ubicación: ${it.message}", Toast.LENGTH_SHORT).show()
+                        Log.e("Location", "Error obteniendo ubicación", it)
+                    }
+            } else {
+                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
             }
+        } catch (e: Exception) {
+            Log.e("Location", "Error obteniendo ubicación", e)
+            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Obtener ubicación automáticamente cuando los campos están vacíos (solo una vez al cargar)
+    var ubicacionObtenida by remember { mutableStateOf(false) }
+    LaunchedEffect(documentId) {
+        if (!ubicacionObtenida && latitud.isEmpty() && longitud.isEmpty()) {
+            kotlinx.coroutines.delay(500) // Pequeño delay para que la UI se cargue
+            obtenerUbicacion()
+            ubicacionObtenida = true
         }
     }
 
@@ -173,9 +193,93 @@ fun ReportesRouterNokiaTigoScreen(
         )
     }
 
+    // Función para guardar borrador automáticamente
+    fun guardarBorrador() {
+        if (documentId != null) return // No guardar borrador si ya es un documento guardado
+        
+        val currentDraftId = draftId ?: "draft_${UUID.randomUUID()}"
+        if (draftId == null) {
+            draftId = currentDraftId
+        }
+        
+        scope.launch(Dispatchers.IO) {
+            try {
+                val condicionesElectricas = hashMapOf<String, Any>(
+                    "fuenteA" to hashMapOf(
+                        "capacidadBreaker" to fuenteACapacidadBreaker,
+                        "identificacionEquipo" to fuenteAIdentificacionEquipo,
+                        "identificacionRectificador" to fuenteAIdentificacionRectificador,
+                        "calibreCable" to (fuenteACalibreCable.toIntOrNull() ?: 0)
+                    ),
+                    "fuenteB" to hashMapOf(
+                        "capacidadBreaker" to fuenteBCapacidadBreaker,
+                        "identificacionEquipo" to fuenteBIdentificacionEquipo,
+                        "identificacionRectificador" to fuenteBIdentificacionRectificador,
+                        "calibreCable" to (fuenteBCalibreCable.toIntOrNull() ?: 0)
+                    )
+                )
+
+                // Preparar posiciones FO: si "desde" está vacío, usar tipoEquipo
+                val posicionFOData = posicionFOItems.map { item ->
+                    item.toMutableMap().apply {
+                        if ((get("desde") ?: "").isEmpty()) {
+                            put("desde", tipoEquipo)
+                        }
+                    }
+                }
+
+                val draftData = hashMapOf<String, Any>(
+                    "autor" to autor,
+                    "contratista" to contratista,
+                    "nombreSitio" to nombreSitio,
+                    "ID" to id,
+                    "ubicacionEquipo" to ubicacionEquipo,
+                    "tipoEquipo" to tipoEquipo,
+                    "fecha" to fecha,
+                    "reporte" to reporte,
+                    "latitud" to latitud,
+                    "longitud" to longitud,
+                    "MDIUtilizado" to mdiUtilizado,
+                    "protocolo" to protocolo,
+                    "Coordinador" to coordinador,
+                    "inventario" to inventarioItems,
+                    "posicionFO" to posicionFOData, // Usar la versión procesada
+                    "fotografias" to imageUrls,
+                    "condicionesElectricas" to condicionesElectricas,
+                    "isDraft" to true,
+                    "lastSaved" to System.currentTimeMillis()
+                )
+
+                firestore.collection("instalacionesRoutersTigo")
+                    .document(currentDraftId)
+                    .set(draftData, SetOptions.merge())
+                    .await()
+                
+                Log.d("Draft", "Borrador guardado automáticamente: $currentDraftId")
+            } catch (e: Exception) {
+                Log.e("Draft", "Error al guardar borrador: ${e.message}")
+            }
+        }
+    }
+
+    // Guardar borrador con debounce cuando cambian los datos
+    LaunchedEffect(
+        autor, contratista, nombreSitio, id, ubicacionEquipo, tipoEquipo, fecha, reporte,
+        latitud, longitud, mdiUtilizado, protocolo, coordinador,
+        fuenteACapacidadBreaker, fuenteAIdentificacionEquipo, fuenteAIdentificacionRectificador, fuenteACalibreCable,
+        fuenteBCapacidadBreaker, fuenteBIdentificacionEquipo, fuenteBIdentificacionRectificador, fuenteBCalibreCable,
+        inventarioItems, posicionFOItems
+    ) {
+        if (!isLoading && documentId == null) {
+            kotlinx.coroutines.delay(2000) // Esperar 2 segundos después del último cambio
+            guardarBorrador()
+        }
+    }
+
     if (isLoading) {
         LaunchedEffect(documentId) {
             if (documentId != null) {
+                // Cargar documento existente
                 firestore.collection("instalacionesRoutersTigo").document(documentId).get()
                     .addOnSuccessListener { doc ->
                         autor = doc.getString("autor") ?: ""
@@ -201,10 +305,102 @@ fun ReportesRouterNokiaTigoScreen(
                         val posFOList = doc.get("posicionFO") as? List<Map<String, String>>
                         posFOList?.let { posicionFOItems = it.toMutableList() }
 
+                        // Cargar condiciones eléctricas
+                        val condiciones = doc.get("condicionesElectricas") as? Map<*, *>
+                        condiciones?.let {
+                            val fuenteA = it["fuenteA"] as? Map<*, *>
+                            fuenteA?.let {
+                                fuenteACapacidadBreaker = it["capacidadBreaker"]?.toString() ?: ""
+                                fuenteAIdentificacionEquipo = it["identificacionEquipo"]?.toString() ?: ""
+                                fuenteAIdentificacionRectificador = it["identificacionRectificador"]?.toString() ?: ""
+                                fuenteACalibreCable = it["calibreCable"]?.toString() ?: ""
+                            }
+                            val fuenteB = it["fuenteB"] as? Map<*, *>
+                            fuenteB?.let {
+                                fuenteBCapacidadBreaker = it["capacidadBreaker"]?.toString() ?: ""
+                                fuenteBIdentificacionEquipo = it["identificacionEquipo"]?.toString() ?: ""
+                                fuenteBIdentificacionRectificador = it["identificacionRectificador"]?.toString() ?: ""
+                                fuenteBCalibreCable = it["calibreCable"]?.toString() ?: ""
+                            }
+                        }
+
                         isLoading = false
                     }.addOnFailureListener { isLoading = false }
             } else {
-                isLoading = false
+                // Buscar el último borrador pendiente
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        // Buscar el último borrador ordenado por lastSaved
+                        val draftQuery = firestore.collection("instalacionesRoutersTigo")
+                            .whereEqualTo("isDraft", true)
+                            .orderBy("lastSaved", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                            .limit(1)
+                            .get()
+                            .await()
+                        
+                        if (!draftQuery.isEmpty) {
+                            val draftDoc = draftQuery.documents[0]
+                            draftId = draftDoc.id
+                            
+                            withContext(Dispatchers.Main) {
+                                autor = draftDoc.getString("autor") ?: autor
+                                contratista = draftDoc.getString("contratista") ?: contratista
+                                nombreSitio = draftDoc.getString("nombreSitio") ?: ""
+                                id = draftDoc.getString("ID") ?: ""
+                                ubicacionEquipo = draftDoc.getString("ubicacionEquipo") ?: ubicacionEquipo
+                                tipoEquipo = draftDoc.getString("tipoEquipo") ?: ""
+                                fecha = draftDoc.getString("fecha") ?: fecha
+                                reporte = draftDoc.getString("reporte") ?: reporte
+                                latitud = draftDoc.getString("latitud") ?: ""
+                                longitud = draftDoc.getString("longitud") ?: ""
+                                mdiUtilizado = draftDoc.getString("MDIUtilizado") ?: mdiUtilizado
+                                protocolo = draftDoc.getString("protocolo") ?: protocolo
+                                coordinador = draftDoc.getString("Coordinador") ?: coordinador
+
+                                val fotos = draftDoc.get("fotografias") as? Map<*, *>
+                                fotos?.forEach { (campo, url) -> 
+                                    if (campo is String && url is String) imageUrls[campo] = url 
+                                }
+
+                                val inventarioList = draftDoc.get("inventario") as? List<Map<String, String>>
+                                inventarioList?.let { inventarioItems = it.toMutableList() }
+
+                                val posFOList = draftDoc.get("posicionFO") as? List<Map<String, String>>
+                                posFOList?.let { posicionFOItems = it.toMutableList() }
+
+                                val condiciones = draftDoc.get("condicionesElectricas") as? Map<*, *>
+                                condiciones?.let {
+                                    val fuenteA = it["fuenteA"] as? Map<*, *>
+                                    fuenteA?.let {
+                                        fuenteACapacidadBreaker = it["capacidadBreaker"]?.toString() ?: ""
+                                        fuenteAIdentificacionEquipo = it["identificacionEquipo"]?.toString() ?: ""
+                                        fuenteAIdentificacionRectificador = it["identificacionRectificador"]?.toString() ?: ""
+                                        fuenteACalibreCable = it["calibreCable"]?.toString() ?: ""
+                                    }
+                                    val fuenteB = it["fuenteB"] as? Map<*, *>
+                                    fuenteB?.let {
+                                        fuenteBCapacidadBreaker = it["capacidadBreaker"]?.toString() ?: ""
+                                        fuenteBIdentificacionEquipo = it["identificacionEquipo"]?.toString() ?: ""
+                                        fuenteBIdentificacionRectificador = it["identificacionRectificador"]?.toString() ?: ""
+                                        fuenteBCalibreCable = it["calibreCable"]?.toString() ?: ""
+                                    }
+                                }
+
+                                Toast.makeText(context, "Borrador restaurado", Toast.LENGTH_SHORT).show()
+                                isLoading = false
+                            }
+                        } else {
+                            withContext(Dispatchers.Main) {
+                                isLoading = false
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("Draft", "Error al cargar borrador: ${e.message}")
+                        withContext(Dispatchers.Main) {
+                            isLoading = false
+                        }
+                    }
+                }
             }
         }
 
@@ -265,10 +461,53 @@ fun ReportesRouterNokiaTigoScreen(
                     OutlinedTextField(value = reporte, onValueChange = { reporte = it }, label = { Text("Reporte", color = TextSecondary) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedTextField(value = latitud, onValueChange = { latitud = it }, label = { Text("Latitud", color = TextSecondary) }, placeholder = { Text("Obteniendo ubicación...") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
+                    // Ubicación GPS
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = latitud, 
+                            onValueChange = { latitud = it }, 
+                            label = { Text("Latitud", color = TextSecondary) }, 
+                            placeholder = { Text("Obteniendo ubicación...") }, 
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), 
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), 
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), 
+                            shape = RoundedCornerShape(8.dp), 
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { obtenerUbicacion() },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = CardWhite),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(56.dp)
+                        ) {
+                            Text("📍", fontSize = 18.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedTextField(value = longitud, onValueChange = { longitud = it }, label = { Text("Longitud", color = TextSecondary) }, placeholder = { Text("Obteniendo ubicación...") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = longitud, 
+                            onValueChange = { longitud = it }, 
+                            label = { Text("Longitud", color = TextSecondary) }, 
+                            placeholder = { Text("Obteniendo ubicación...") }, 
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), 
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), 
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), 
+                            shape = RoundedCornerShape(8.dp), 
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { obtenerUbicacion() },
+                            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = CardWhite),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(56.dp)
+                        ) {
+                            Text("📍", fontSize = 18.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
 
                     OutlinedTextField(value = mdiUtilizado, onValueChange = { mdiUtilizado = it }, label = { Text("MDI Utilizado", color = TextSecondary) }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = PrimaryBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = PrimaryBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = PrimaryBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
@@ -370,7 +609,28 @@ fun ReportesRouterNokiaTigoScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Posición FO ${i + 1}", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = DarkBlue)
                         Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(value = item["desde"] ?: "", onValueChange = { posicionFOItems = posicionFOItems.toMutableList().apply { this[i] = this[i].toMutableMap().apply { put("desde", it) } } }, label = { Text("Desde", color = TextSecondary) }, placeholder = { Text("7250 IXR-R6") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = LightBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = LightBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = LightBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
+                        val desdeValue = item["desde"] ?: ""
+                        val desdeDisplayValue = if (desdeValue.isEmpty()) tipoEquipo else desdeValue
+                        OutlinedTextField(
+                            value = desdeDisplayValue, 
+                            onValueChange = { nuevoValor ->
+                                posicionFOItems = posicionFOItems.toMutableList().apply { 
+                                    this[i] = this[i].toMutableMap().apply { 
+                                        // Si el usuario escribe el mismo valor que tipoEquipo, guardar vacío
+                                        // para que se actualice automáticamente cuando cambie tipoEquipo
+                                        // Si escribe algo diferente, guardar ese valor
+                                        put("desde", if (nuevoValor == tipoEquipo) "" else nuevoValor) 
+                                    } 
+                                } 
+                            }, 
+                            label = { Text("Desde", color = TextSecondary) }, 
+                            placeholder = { Text(tipoEquipo.ifEmpty { "7250 IXR-R6" }) }, 
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), 
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), 
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = LightBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = LightBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = LightBlue), 
+                            shape = RoundedCornerShape(8.dp), 
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(value = item["puertoDesde"] ?: "", onValueChange = { posicionFOItems = posicionFOItems.toMutableList().apply { this[i] = this[i].toMutableMap().apply { put("puertoDesde", it) } } }, label = { Text("Puerto Desde", color = TextSecondary) }, placeholder = { Text("1/2/1") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = LightBlue, unfocusedBorderColor = DividerColor, focusedLabelColor = LightBlue, unfocusedLabelColor = Color.Black, focusedTextColor = Color.Black, unfocusedTextColor = Color.Black, cursorColor = LightBlue), shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth())
                         Spacer(modifier = Modifier.height(8.dp))
@@ -384,7 +644,12 @@ fun ReportesRouterNokiaTigoScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
-            Button(onClick = { posicionFOItems = posicionFOItems.toMutableList().apply { add(mutableMapOf("desde" to "", "puertoDesde" to "", "puertoHacia" to "", "hacia" to "", "servicio" to "")) } }, colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = CardWhite), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Text("+ Agregar Posición FO", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+            Button(onClick = { 
+                posicionFOItems = posicionFOItems.toMutableList().apply { 
+                    // Inicializar "desde" vacío para que use el valor de tipoEquipo automáticamente
+                    add(mutableMapOf("desde" to "", "puertoDesde" to "", "puertoHacia" to "", "hacia" to "", "servicio" to "")) 
+                } 
+            }, colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlue, contentColor = CardWhite), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) { Text("+ Agregar Posición FO", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
 
             Spacer(modifier = Modifier.height(32.dp))
 
@@ -392,13 +657,63 @@ fun ReportesRouterNokiaTigoScreen(
                 onClick = {
                     if (isSaving) return@Button
                     isSaving = true
-                    scope.launch {
+                    scope.launch(Dispatchers.IO) {
                         try {
-                            Toast.makeText(context, "Guardando reporte...", Toast.LENGTH_SHORT).show()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Subiendo imágenes...", Toast.LENGTH_SHORT).show()
+                            }
+
+                            val storage = Firebase.storage
+                            val storageRef = storage.reference
+                            val uploadedUrls = mutableMapOf<String, String>()
+
+                            // Primero, subir todas las imágenes nuevas a Firebase Storage
+                            imageUris.forEach { (campo, uri) ->
+                                if (uri != null) {
+                                    try {
+                                        val inputStream = context.contentResolver.openInputStream(uri)
+                                        val originalBitmap = BitmapFactory.decodeStream(inputStream)
+                                        inputStream?.close()
+
+                                        // Redimensionar manteniendo aspecto (máximo 1024px de ancho)
+                                        val aspectRatio = originalBitmap.height.toFloat() / originalBitmap.width.toFloat()
+                                        val maxWidth = 1024
+                                        val maxHeight = (maxWidth * aspectRatio).toInt()
+                                        val resizedBitmap = Bitmap.createScaledBitmap(originalBitmap, maxWidth, maxHeight, true)
+
+                                        // Comprimir a calidad 50%
+                                        val byteArrayOutputStream = ByteArrayOutputStream()
+                                        resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 50, byteArrayOutputStream)
+                                        val compressedBytes = byteArrayOutputStream.toByteArray()
+
+                                        // Subir a Storage
+                                        val path = "instalacionesRoutersTigo/${UUID.randomUUID()}_$campo.jpg"
+                                        val imgRef = storageRef.child(path)
+                                        imgRef.putBytes(compressedBytes).await()
+                                        val url = imgRef.downloadUrl.await().toString()
+                                        uploadedUrls[campo] = url
+
+                                        Log.d("Firebase", "Imagen $campo subida: ${compressedBytes.size / 1024} KB")
+                                    } catch (e: Exception) {
+                                        Log.e("Firebase", "Error al subir imagen $campo: ${e.message}")
+                                    }
+                                }
+                            }
+
+                            // Mantener URLs existentes que no fueron reemplazadas
+                            imageUrls.forEach { (campo, url) ->
+                                if (!uploadedUrls.containsKey(campo) && url.isNotEmpty()) {
+                                    uploadedUrls[campo] = url
+                                }
+                            }
+
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Guardando reporte...", Toast.LENGTH_SHORT).show()
+                            }
 
                             val condicionesElectricas = hashMapOf<String, Any>(
                                 "fuenteA" to hashMapOf(
-                                    "capacidadBreaker" to (/* strings as-is */ fuenteACapacidadBreaker),
+                                    "capacidadBreaker" to fuenteACapacidadBreaker,
                                     "identificacionEquipo" to fuenteAIdentificacionEquipo,
                                     "identificacionRectificador" to fuenteAIdentificacionRectificador,
                                     "calibreCable" to (fuenteACalibreCable.toIntOrNull() ?: 0)
@@ -410,6 +725,17 @@ fun ReportesRouterNokiaTigoScreen(
                                     "calibreCable" to (fuenteBCalibreCable.toIntOrNull() ?: 0)
                                 )
                             )
+
+                            Log.d("SaveReport", "Condiciones eléctricas a guardar: $condicionesElectricas")
+
+                            // Preparar posiciones FO: si "desde" está vacío, usar tipoEquipo
+                            val posicionFOData = posicionFOItems.map { item ->
+                                item.toMutableMap().apply {
+                                    if ((get("desde") ?: "").isEmpty()) {
+                                        put("desde", tipoEquipo)
+                                    }
+                                }
+                            }
 
                             val reporteData = hashMapOf<String, Any>(
                                 "autor" to autor,
@@ -426,27 +752,50 @@ fun ReportesRouterNokiaTigoScreen(
                                 "protocolo" to protocolo,
                                 "Coordinador" to coordinador,
                                 "inventario" to inventarioItems,
-                                "posicionFO" to posicionFOItems,
-                                // Fotografías: conservar URLs ya cargadas; subida diferida si quieres optimizar
-                                "fotografias" to imageUrls,
+                                "posicionFO" to posicionFOData, // Usar la versión procesada
+                                "fotografias" to uploadedUrls, // Usar las URLs subidas
                                 "condicionesElectricas" to condicionesElectricas
                             )
 
+                            Log.d("SaveReport", "Datos completos a guardar. Keys: ${reporteData.keys}")
+                            Log.d("SaveReport", "Condiciones eléctricas en reporteData: ${reporteData["condicionesElectricas"]}")
+
                             val collectionRef = firestore.collection("instalacionesRoutersTigo")
                             if (documentId.isNullOrEmpty()) {
-                                val docRef = collectionRef.add(reporteData).await()
-                                docRef.update("_firestore_doc_id", docRef.id).await()
-                                Toast.makeText(context, "Reporte creado con éxito", Toast.LENGTH_SHORT).show()
+                                // Si hay un borrador, actualizarlo; si no, crear nuevo
+                                val finalDraftId = draftId ?: "draft_${UUID.randomUUID()}"
+                                val finalData = reporteData.toMutableMap()
+                                finalData["isDraft"] = false // Marcar como guardado definitivo
+                                finalData.remove("lastSaved")
+                                
+                                collectionRef.document(finalDraftId).set(finalData).await()
+                                collectionRef.document(finalDraftId).update("_firestore_doc_id", finalDraftId).await()
+                                
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Reporte creado con éxito", Toast.LENGTH_SHORT).show()
+                                }
                             } else {
-                                collectionRef.document(documentId).set(reporteData).await()
-                                Toast.makeText(context, "Reporte actualizado con éxito", Toast.LENGTH_SHORT).show()
+                                val finalData = reporteData.toMutableMap()
+                                finalData["isDraft"] = false
+                                finalData.remove("lastSaved")
+                                
+                                collectionRef.document(documentId).set(finalData).await()
+                                withContext(Dispatchers.Main) {
+                                    Toast.makeText(context, "Reporte actualizado con éxito", Toast.LENGTH_SHORT).show()
+                                }
                             }
-                            navController.popBackStack()
+                            withContext(Dispatchers.Main) {
+                                navController.popBackStack()
+                            }
                         } catch (e: Exception) {
                             Log.e("SaveReport", "Error al guardar reporte", e)
-                            Toast.makeText(context, "Error al guardar: ${e.message}", Toast.LENGTH_SHORT).show()
+                            withContext(Dispatchers.Main) {
+                                Toast.makeText(context, "Error al guardar: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
                         } finally {
-                            isSaving = false
+                            withContext(Dispatchers.Main) {
+                                isSaving = false
+                            }
                         }
                     }
                 },
